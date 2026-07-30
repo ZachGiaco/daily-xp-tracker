@@ -313,7 +313,7 @@ class DailyXpPanel extends PluginPanel
 	 */
 	void update(XpSnapshot snapshot, boolean hideUntrained, boolean showOverall, int goal, boolean showChart)
 	{
-		updateHistory(snapshot, showChart);
+		updateHistory(snapshot, showChart, goal);
 
 		goalBar.setVisible(goal > 0);
 		if (goal > 0)
@@ -381,7 +381,7 @@ class DailyXpPanel extends PluginPanel
 		skillList.repaint();
 	}
 
-	private void updateHistory(XpSnapshot snapshot, boolean showChart)
+	private void updateHistory(XpSnapshot snapshot, boolean showChart, int goal)
 	{
 		List<DayTotal> days = snapshot.getHistory();
 		historySection.setVisible(!days.isEmpty());
@@ -393,6 +393,7 @@ class DailyXpPanel extends PluginPanel
 		chart.setVisible(showChart);
 		if (showChart)
 		{
+			chart.setGoal(goal);
 			chart.setDays(days);
 		}
 
