@@ -31,6 +31,13 @@ import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
 import net.runelite.client.util.QuantityFormatter;
+import java.awt.Color;
+import java.awt.FlowLayout;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import javax.swing.JComboBox;
+import java.time.ZoneOffset;
+import javax.swing.JComponent;
 
 class DailyXpPanel extends PluginPanel
 {
@@ -48,13 +55,28 @@ class DailyXpPanel extends PluginPanel
 	private final JLabel levelsLabel = new JLabel();
 	private final GoalBar goalBar = new GoalBar();
 	private final HistoryChart chart = new HistoryChart();
+	private final JLabel chartTitle = new WideLabel();
+	private final JPanel legend = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+	private final JLabel meanKey = new JLabel("\u2504 average");
+	private final JLabel goalKey = new JLabel("\u2501 goal");
+
+	private final JPanel summaryPanel = new WidePanel();
+	private final JComboBox<PeriodOption> periodCombo = new JComboBox<>();
+	private final JLabel summaryTotal = new WideLabel();
+	private final JLabel summaryDetail = new WideLabel();
+	private final JLabel summaryDays = new WideLabel();
+
+	private final Consumer<String> onPeriodChanged;
+
+	/** Guards against option rebuilds firing the user-change callback. */
+	private boolean syncingPeriod;
 
 	private final JPanel skillList = new JPanel(new GridLayout(0, 1, 0, 3));
 	private final JLabel emptyLabel = new JLabel("No XP gained yet.");
 
-	private final JPanel historySection = new JPanel();
+	private final JPanel historySection = new WidePanel();
 	private final JPanel historyList = new JPanel(new GridLayout(0, 1, 0, 2));
-	private final JLabel historyTitle = new JLabel("Past days");
+	private final JLabel historyTitle = new WideLabel();
 
 	private final JPanel pickerBody = new JPanel();
 	private final JButton pickerToggle = new JButton("Choose skills");
@@ -63,10 +85,12 @@ class DailyXpPanel extends PluginPanel
 	/** Guards against the programmatic sync in update() firing user-change callbacks. */
 	private boolean syncing;
 
-	DailyXpPanel(SkillIconManager skillIconManager, Consumer<Set<String>> onSelectionChanged, Runnable onReset)
+	DailyXpPanel(SkillIconManager skillIconManager, Consumer<Set<String>> onSelectionChanged,
+		Consumer<String> onPeriodChanged, Runnable onReset)
 	{
 		this.skillIconManager = skillIconManager;
 		this.onSelectionChanged = onSelectionChanged;
+		this.onPeriodChanged = onPeriodChanged;
 
 		setLayout(new BorderLayout(0, 8));
 		setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
@@ -77,6 +101,7 @@ class DailyXpPanel extends PluginPanel
 		centre.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		centre.add(buildPicker());
 		centre.add(javax.swing.Box.createVerticalStrut(8));
+		skillList.setAlignmentX(Component.LEFT_ALIGNMENT);
 		centre.add(skillList);
 		centre.add(javax.swing.Box.createVerticalStrut(10));
 		centre.add(buildHistorySection());
@@ -178,24 +203,96 @@ class DailyXpPanel extends PluginPanel
 		picker.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		picker.add(pickerToggle, BorderLayout.NORTH);
 		picker.add(pickerBody, BorderLayout.CENTER);
+		picker.setAlignmentX(Component.LEFT_ALIGNMENT);
 		return picker;
 	}
 
 	private JPanel buildHistorySection()
 	{
+		chartTitle.setFont(FontManager.getRunescapeSmallFont());
+		chartTitle.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		chartTitle.setBorder(BorderFactory.createEmptyBorder(0, 2, 4, 0));
+		stretch(chartTitle);
+
+		chart.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+		meanKey.setFont(FontManager.getRunescapeSmallFont());
+		meanKey.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		meanKey.setToolTipText("Your average across the days shown in the chart above");
+
+		goalKey.setFont(FontManager.getRunescapeSmallFont());
+		goalKey.setForeground(Color.WHITE);
+		goalKey.setToolTipText("Your daily XP goal");
+
+		legend.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		legend.setAlignmentX(Component.LEFT_ALIGNMENT);
+		legend.add(meanKey);
+		legend.add(goalKey);
+
 		historyTitle.setFont(FontManager.getRunescapeSmallFont());
 		historyTitle.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-		historyTitle.setBorder(BorderFactory.createEmptyBorder(0, 2, 4, 0));
+		historyTitle.setBorder(BorderFactory.createEmptyBorder(8, 2, 4, 0));
+		stretch(historyTitle);
 
 		historyList.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		historyList.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-		historySection.setLayout(new BorderLayout());
+		historySection.setLayout(new BoxLayout(historySection, BoxLayout.Y_AXIS));
 		historySection.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		historySection.add(historyTitle, BorderLayout.NORTH);
-		historySection.add(chart, BorderLayout.CENTER);
-		historySection.add(historyList, BorderLayout.SOUTH);
+		historySection.setAlignmentX(Component.LEFT_ALIGNMENT);
+		historySection.add(chartTitle);
+		historySection.add(chart);
+		historySection.add(legend);
+		historySection.add(javax.swing.Box.createVerticalStrut(8));
+		historySection.add(buildSummary());
+		historySection.add(historyTitle);
+		historySection.add(historyList);
 		historySection.setVisible(false);
 		return historySection;
+	}
+
+	private JPanel buildSummary()
+	{
+		periodCombo.setFont(FontManager.getRunescapeSmallFont());
+		periodCombo.setFocusable(false);
+		periodCombo.setMaximumSize(new Dimension(Integer.MAX_VALUE, periodCombo.getPreferredSize().height));
+		periodCombo.setAlignmentX(Component.LEFT_ALIGNMENT);
+		periodCombo.addActionListener(e ->
+		{
+			if (syncingPeriod)
+			{
+				return;
+			}
+
+			PeriodOption selected = (PeriodOption) periodCombo.getSelectedItem();
+			if (selected != null)
+			{
+				onPeriodChanged.accept(selected.key());
+			}
+		});
+
+		summaryTotal.setFont(FontManager.getRunescapeFont().deriveFont(Font.BOLD, 16f));
+		summaryTotal.setForeground(ColorScheme.BRAND_ORANGE);
+		stretch(summaryTotal);
+
+		summaryDetail.setFont(FontManager.getRunescapeSmallFont());
+		summaryDetail.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		stretch(summaryDetail);
+
+		summaryDays.setFont(FontManager.getRunescapeSmallFont());
+		summaryDays.setForeground(ColorScheme.MEDIUM_GRAY_COLOR);
+		stretch(summaryDays);
+
+		summaryPanel.setLayout(new BoxLayout(summaryPanel, BoxLayout.Y_AXIS));
+		summaryPanel.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		summaryPanel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+		summaryPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+		summaryPanel.add(periodCombo);
+		summaryPanel.add(javax.swing.Box.createVerticalStrut(4));
+		summaryPanel.add(summaryTotal);
+		summaryPanel.add(summaryDetail);
+		summaryPanel.add(summaryDays);
+		return summaryPanel;
 	}
 
 	private JPanel buildHistoryRow(DayTotal day)
@@ -311,9 +408,10 @@ class DailyXpPanel extends PluginPanel
 	 * but the gain rows are rebuilt: at most 23 rows once a second is cheap enough that
 	 * diffing would only add bugs.
 	 */
-	void update(XpSnapshot snapshot, boolean hideUntrained, boolean showOverall, int goal, boolean showChart)
+	void update(XpSnapshot snapshot, boolean hideUntrained, boolean showOverall, int goal,
+		boolean showChart, boolean showMean, String period, boolean showSummary)
 	{
-		updateHistory(snapshot, showChart, goal);
+		updateHistory(snapshot, showChart, goal, showMean, period, showSummary);
 
 		goalBar.setVisible(goal > 0);
 		if (goal > 0)
@@ -381,7 +479,8 @@ class DailyXpPanel extends PluginPanel
 		skillList.repaint();
 	}
 
-	private void updateHistory(XpSnapshot snapshot, boolean showChart, int goal)
+	private void updateHistory(XpSnapshot snapshot, boolean showChart, int goal, boolean showMean,
+		String period, boolean showSummary)
 	{
 		List<DayTotal> days = snapshot.getHistory();
 		historySection.setVisible(!days.isEmpty());
@@ -390,12 +489,26 @@ class DailyXpPanel extends PluginPanel
 			return;
 		}
 
+		int shown = Math.min(HistoryChart.MAX_BARS, days.size());
+
+		chartTitle.setVisible(showChart);
 		chart.setVisible(showChart);
+		legend.setVisible(showChart && (showMean || goal > 0));
 		if (showChart)
 		{
+			chartTitle.setText(shown == 1 ? "Past day" : "Past " + shown + " days");
+			meanKey.setVisible(showMean);
+			goalKey.setVisible(goal > 0);
+			chart.setShowMean(showMean);
 			chart.setGoal(goal);
 			chart.setDays(days);
 		}
+
+		updateSummary(days, period, snapshot.getMode(), showSummary);
+
+		historyTitle.setText(days.size() == 1
+			? "All recorded days (1)"
+			: "All recorded days (" + days.size() + ")");
 
 		historyList.removeAll();
 		for (DayTotal day : days)
@@ -404,6 +517,132 @@ class DailyXpPanel extends PluginPanel
 		}
 		historyList.revalidate();
 		historyList.repaint();
+	}
+
+	/**
+	 * Totals the archive over the selected period. The archive only holds completed days, so
+	 * today is excluded by construction rather than by filtering.
+	 */
+	private void updateSummary(List<DayTotal> days, String period, TrackingMode mode, boolean showSummary)
+	{
+		if (!showSummary)
+		{
+			summaryPanel.setVisible(false);
+			return;
+		}
+
+		// The UTC archive is keyed by UTC dates, so the period boundary has to be measured in
+		// the same zone or it lands a day out for part of every evening.
+		LocalDate today = mode == TrackingMode.UTC_DAY
+			? LocalDate.now(ZoneOffset.UTC)
+			: LocalDate.now();
+		LocalDate oldest = parseOrNull(days.get(days.size() - 1).getDate());
+		int spanDays = oldest == null ? 0 : (int) ChronoUnit.DAYS.between(oldest, today);
+
+		summaryPanel.setVisible(spanDays > 0);
+		if (spanDays <= 0)
+		{
+			return;
+		}
+
+		List<PeriodOption> options = buildOptions(spanDays);
+		syncOptions(options, period);
+
+		PeriodOption selected = (PeriodOption) periodCombo.getSelectedItem();
+		int periodDays = selected == null ? 0 : selected.days;
+		int divisor = periodDays > 0 ? periodDays : spanDays;
+		LocalDate cutoff = periodDays > 0 ? today.minusDays(periodDays) : oldest;
+
+		long total = 0;
+		long best = 0;
+		int active = 0;
+		for (DayTotal day : days)
+		{
+			LocalDate date = parseOrNull(day.getDate());
+			if (date == null || date.isBefore(cutoff))
+			{
+				continue;
+			}
+
+			total += day.getTotal();
+			best = Math.max(best, day.getTotal());
+			active++;
+		}
+
+		summaryTotal.setText(QuantityFormatter.formatNumber(total) + " XP");
+		summaryDetail.setText(QuantityFormatter.formatNumber(total / divisor) + " / day");
+		summaryDays.setText("best " + QuantityFormatter.formatNumber(best) + "  \u00b7  "
+			+ active + " of " + divisor + (divisor == 1 ? " day played" : " days played"));
+	}
+
+	/**
+	 * Only offers periods the archive can actually fill, so a selected period is never a
+	 * partial one. Months are approximated as 30 days.
+	 */
+	private static List<PeriodOption> buildOptions(int spanDays)
+	{
+		List<PeriodOption> options = new ArrayList<>();
+		if (spanDays >= 7)
+		{
+			options.add(new PeriodOption("Last 7 days", 7));
+		}
+
+		for (int month = 1; month <= 12 && month * 30 <= spanDays; month++)
+		{
+			options.add(new PeriodOption(month == 1 ? "Last month" : "Last " + month + " months", month * 30));
+		}
+
+		options.add(new PeriodOption("Whole history", 0));
+		return options;
+	}
+
+	/**
+	 * Rebuilds the dropdown only when the available periods actually changed, so the combo is
+	 * not torn down and rebuilt every second while the user is looking at it.
+	 */
+	private void syncOptions(List<PeriodOption> options, String period)
+	{
+		boolean same = periodCombo.getItemCount() == options.size();
+		for (int i = 0; same && i < options.size(); i++)
+		{
+			same = periodCombo.getItemAt(i).key().equals(options.get(i).key());
+		}
+
+		syncingPeriod = true;
+		if (!same)
+		{
+			periodCombo.removeAllItems();
+			for (PeriodOption option : options)
+			{
+				periodCombo.addItem(option);
+			}
+		}
+
+		// Falls back to whole history when a stored period is no longer on offer, which happens
+		// if retention was lowered or the archive was cleared.
+		int index = options.size() - 1;
+		for (int i = 0; i < options.size(); i++)
+		{
+			if (options.get(i).key().equals(period))
+			{
+				index = i;
+				break;
+			}
+		}
+		periodCombo.setSelectedIndex(index);
+		syncingPeriod = false;
+	}
+
+	private static LocalDate parseOrNull(String isoDate)
+	{
+		try
+		{
+			return LocalDate.parse(isoDate);
+		}
+		catch (DateTimeParseException ex)
+		{
+			return null;
+		}
 	}
 
 	private void syncSelection(Set<String> selection)
@@ -505,6 +744,60 @@ class DailyXpPanel extends PluginPanel
 		{
 			// Stored data references a skill this client version does not know about.
 			return null;
+		}
+	}
+
+	/** Left-aligns a child of a vertical BoxLayout. Width is handled by WideLabel/WidePanel. */
+	private static void stretch(JComponent component)
+	{
+		component.setAlignmentX(Component.LEFT_ALIGNMENT);
+	}
+
+	/** One entry in the period dropdown. days of 0 means the whole archive. */
+	private static final class PeriodOption
+	{
+		private final String label;
+		private final int days;
+
+		PeriodOption(String label, int days)
+		{
+			this.label = label;
+			this.days = days;
+		}
+
+		String key()
+		{
+			return days <= 0 ? "ALL" : Integer.toString(days);
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	/**
+	 * Fills the width of a vertical BoxLayout instead of shrinking to its text, while keeping
+	 * its natural height. Recomputed on every layout pass rather than captured once, so it
+	 * stays correct when text, font, or border are set later.
+	 */
+	private static class WideLabel extends JLabel
+	{
+		@Override
+		public Dimension getMaximumSize()
+		{
+			return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+		}
+	}
+
+	/** Same, for a container that should fill the width but not absorb vertical slack. */
+	private static class WidePanel extends JPanel
+	{
+		@Override
+		public Dimension getMaximumSize()
+		{
+			return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
 		}
 	}
 }

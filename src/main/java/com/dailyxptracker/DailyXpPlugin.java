@@ -95,7 +95,7 @@ public class DailyXpPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
-		panel = new DailyXpPanel(skillIconManager, this::applySelection, this::requestReset);
+		panel = new DailyXpPanel(skillIconManager, this::applySelection, this::applyPeriod, this::requestReset);
 
 		BufferedImage icon = ImageUtil.loadImageResource(DailyXpPlugin.class, "/panel_icon.png");
 		navButton = NavigationButton.builder()
@@ -262,6 +262,12 @@ public class DailyXpPlugin extends Plugin
 		});
 	}
 
+	/** Persists a period chosen from the panel dropdown. */
+	private void applyPeriod(String period)
+	{
+		configManager.setConfiguration(DailyXpConfig.GROUP, DailyXpConfig.KEY_SUMMARY_PERIOD, period);
+	}
+
 	/**
 	 * Persists a selection made in the side panel. Recording is never filtered, so changing
 	 * the selection re-totals existing history rather than discarding it.
@@ -351,6 +357,9 @@ public class DailyXpPlugin extends Plugin
 		boolean showOverall = config.showOverallWhenFiltered();
 		int goal = Math.max(0, config.xpGoal());
 		boolean showChart = config.showChart();
+		boolean showMean = config.showMeanLine();
+		String period = config.summaryPeriod();
+		boolean showSummary = config.showPeriodSummary();
 
 		DailyXpPanel target = panel;
 		if (target != null)
@@ -359,7 +368,8 @@ public class DailyXpPlugin extends Plugin
 			{
 				if (target.isShowing())
 				{
-					target.update(snapshot, hideUntrained, showOverall, goal, showChart);
+					target.update(snapshot, hideUntrained, showOverall, goal, showChart, showMean,
+						period, showSummary);
 				}
 			});
 		}

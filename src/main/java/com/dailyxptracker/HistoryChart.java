@@ -20,10 +20,11 @@ class HistoryChart extends JComponent
 {
 	private static final int HEIGHT = 56;
 	/** More than this and the bars get too narrow to read in a sidebar. */
-	private static final int MAX_BARS = 14;
+	static final int MAX_BARS = 14;
 	private static final DateTimeFormatter TOOLTIP_DAY = DateTimeFormatter.ofPattern("EEE d MMM");
 	
 	private long goal;
+	private boolean showMean = true;
 	private List<DayTotal> days = Collections.emptyList();
 
 	HistoryChart()
@@ -35,6 +36,12 @@ class HistoryChart extends JComponent
 	void setGoal(long goal)
 	{
 		this.goal = Math.max(0, goal);
+		repaint();
+	}
+
+	void setShowMean(boolean showMean)
+	{
+		this.showMean = showMean;
 		repaint();
 	}
 
@@ -109,12 +116,15 @@ class HistoryChart extends JComponent
 			g2.fillRect(x, y, barWidth, Math.max(1, barHeight));
 		}
 
-		long mean = sum / days.size();
-		int meanY = h - (int) Math.round((double) mean / scale * (h - 2));
-		g2.setColor(ColorScheme.LIGHT_GRAY_COLOR);
-		g2.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f,
-			new float[]{2f, 3f}, 0f));
-		g2.drawLine(0, meanY, w, meanY);
+		if (showMean)
+		{
+			long mean = sum / days.size();
+			int meanY = h - (int) Math.round((double) mean / scale * (h - 2));
+			g2.setColor(ColorScheme.LIGHT_GRAY_COLOR);
+			g2.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f,
+				new float[]{2f, 3f}, 0f));
+			g2.drawLine(0, meanY, w, meanY);
+		}
 		// Drawn last so it sits above the bars and the mean. Solid and white to separate it
 		// from the dashed grey mean line.
 		if (goal > 0)

@@ -12,6 +12,7 @@ public interface DailyXpConfig extends Config
 
 	String KEY_SKILL_FILTER = "skillFilter";
 	String KEY_CUSTOM_SKILLS = "customSkills";
+	String KEY_SUMMARY_PERIOD = "summaryPeriod";
 
 	@ConfigSection(
 		name = "Window",
@@ -156,7 +157,7 @@ public interface DailyXpConfig extends Config
 	@ConfigItem(
 		keyName = "showChart",
 		name = "Show history chart",
-		description = "Draw the past days as a bar chart above the list.",
+		description = "Draw the past 14 days as a bar chart above the list.",
 		section = historySection,
 		position = 28
 	)
@@ -165,6 +166,44 @@ public interface DailyXpConfig extends Config
 		return true;
 	}
 	
+	@ConfigItem(
+		keyName = "showMeanLine",
+		name = "Show average line",
+		description = "Draw a dashed grey line across the chart at your average XP for the days shown.<br>"
+			+ "Bars above the line beat your recent average; bars below fall short of it.",
+		section = historySection,
+		position = 29
+	)
+	default boolean showMeanLine()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = KEY_SUMMARY_PERIOD,
+		name = "Summary period",
+		description = "Set from the dropdown in the side panel.",
+		section = historySection,
+		position = 30,
+		hidden = true
+	)
+	default String summaryPeriod()
+	{
+		return "7";
+	}
+
+	@ConfigItem(
+		keyName = "showPeriodSummary",
+		name = "Show period summary",
+		description = "Show the box totalling your XP across a chosen period of past days.",
+		section = historySection,
+		position = 31
+	)
+	default boolean showPeriodSummary()
+	{
+		return true;
+	}
+
 	@ConfigItem(
 		keyName = "hideUntrained",
 		name = "Hide untrained skills",
