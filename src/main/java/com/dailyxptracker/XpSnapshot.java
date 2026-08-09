@@ -20,6 +20,7 @@ class XpSnapshot
 	private final Map<String, Integer> gains;
 	private final long total;
 	private final long overallTotal;
+	private final long offlineTotal;
 	private final long windowStartMillis;
 	private final boolean partialWindow;
 	private final List<DayTotal> history;
@@ -32,6 +33,7 @@ class XpSnapshot
 		Set<String> selection,
 		Map<String, Integer> selectedGains,
 		long overallTotal,
+		long offlineTotal,
 		long windowStartMillis,
 		long windowEndMillis,
 		boolean partialWindow,
@@ -43,6 +45,7 @@ class XpSnapshot
 		this.selection = Collections.unmodifiableSet(new LinkedHashSet<>(selection));
 		this.gains = Collections.unmodifiableMap(new LinkedHashMap<>(selectedGains));
 		this.overallTotal = overallTotal;
+		this.offlineTotal = offlineTotal;
 		this.windowStartMillis = windowStartMillis;
 		this.partialWindow = partialWindow;
 		this.windowEndMillis = windowEndMillis;
@@ -119,6 +122,12 @@ class XpSnapshot
 	long getOverallTotal()
 	{
 		return overallTotal;
+	}
+
+	/** How much of the total was earned while the client was closed. */
+	long getOfflineTotal()
+	{
+		return offlineTotal;
 	}
 
 	/** True when the selection is a strict subset, so the headline is not overall XP. */

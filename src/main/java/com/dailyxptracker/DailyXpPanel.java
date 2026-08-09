@@ -53,6 +53,7 @@ class DailyXpPanel extends PluginPanel
 	private final JLabel windowLabel = new JLabel();
 	private final JLabel overallLabel = new JLabel();
 	private final JLabel levelsLabel = new JLabel();
+	private final JLabel offlineLabel = new WideLabel();
 	private final GoalBar goalBar = new GoalBar();
 	private final HistoryChart chart = new HistoryChart();
 	private final JLabel chartTitle = new WideLabel();
@@ -140,6 +141,11 @@ class DailyXpPanel extends PluginPanel
 		levelsLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 		levelsLabel.setVisible(false);
 
+		offlineLabel.setFont(FontManager.getRunescapeSmallFont());
+		offlineLabel.setForeground(ColorScheme.BRAND_ORANGE);
+		offlineLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+		offlineLabel.setVisible(false);
+
 		goalBar.setAlignmentX(Component.LEFT_ALIGNMENT);
 		goalBar.setVisible(false);
 
@@ -152,6 +158,7 @@ class DailyXpPanel extends PluginPanel
 		header.add(goalBar);
 		header.add(windowLabel);
 		header.add(levelsLabel);
+		header.add(offlineLabel);
 		header.add(overallLabel);
 		return header;
 	}
@@ -218,7 +225,7 @@ class DailyXpPanel extends PluginPanel
 
 		meanKey.setFont(FontManager.getRunescapeSmallFont());
 		meanKey.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-		meanKey.setToolTipText("Your average across the days shown in the chart above");
+		meanKey.setToolTipText("Your average per day across the chart, counting days with no XP as zero");
 
 		goalKey.setFont(FontManager.getRunescapeSmallFont());
 		goalKey.setForeground(Color.WHITE);
@@ -295,13 +302,13 @@ class DailyXpPanel extends PluginPanel
 		return summaryPanel;
 	}
 
-	private JPanel buildHistoryRow(DayTotal day)
+	private JPanel buildHistoryRow(DayTotal day, TrackingMode mode)
 	{
 		JPanel row = new JPanel(new BorderLayout(6, 0));
 		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
 		row.setBorder(BorderFactory.createEmptyBorder(3, 6, 3, 6));
 
-		JLabel date = new JLabel(formatDate(day.getDate()));
+		JLabel date = new JLabel(formatDate(day.getDate(), mode));
 		date.setFont(FontManager.getRunescapeSmallFont());
 		date.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
 
@@ -317,6 +324,19 @@ class DailyXpPanel extends PluginPanel
 			row.setToolTipText(breakdown);
 		}
 
+		// Always present so rows with and without a marker keep the same indent.
+		JLabel marker = new JLabel();
+		marker.setPreferredSize(new Dimension(14, 0));
+		marker.setMinimumSize(new Dimension(14, 0));
+		if (day.getOffline() > 0)
+		{
+			marker.setText("\u25C6");
+			marker.setForeground(ColorScheme.BRAND_ORANGE);
+			marker.setToolTipText(QuantityFormatter.formatNumber(day.getOffline())
+				+ " XP earned while the client was closed");
+		}
+
+		row.add(marker, BorderLayout.WEST);
 		row.add(date, BorderLayout.CENTER);
 		row.add(value, BorderLayout.EAST);
 		return row;
@@ -347,12 +367,12 @@ class DailyXpPanel extends PluginPanel
 		return sb.append("</html>").toString();
 	}
 
-	private static String formatDate(String isoDate)
+	private static String formatDate(String isoDate, TrackingMode mode)
 	{
 		try
 		{
 			LocalDate date = LocalDate.parse(isoDate);
-			LocalDate today = LocalDate.now();
+			LocalDate today = today(mode);
 
 			if (date.equals(today.minusDays(1)))
 			{
@@ -409,16 +429,24 @@ class DailyXpPanel extends PluginPanel
 	 * diffing would only add bugs.
 	 */
 	void update(XpSnapshot snapshot, boolean hideUntrained, boolean showOverall, int goal,
-		boolean showChart, boolean showMean, String period, boolean showSummary)
+		boolean showChart, boolean showMean, String period, boolean showSummary, long goalProgress,
+		boolean countOfflineTowardGoal)
 	{
-		updateHistory(snapshot, showChart, goal, showMean, period, showSummary);
+		updateHistory(snapshot, showChart, goal, showMean, period, showSummary, countOfflineTowardGoal);
 
 		goalBar.setVisible(goal > 0);
 		if (goal > 0)
 		{
-			goalBar.setProgress(snapshot.getTotal(), goal);
-			goalBar.setToolTipText(QuantityFormatter.formatNumber(snapshot.getTotal())
+			goalBar.setProgress(goalProgress, goal);
+			goalBar.setToolTipText(QuantityFormatter.formatNumber(goalProgress)
 				+ " of " + QuantityFormatter.formatNumber(goal) + " XP");
+		}
+
+		long offline = snapshot.getOfflineTotal();
+		offlineLabel.setVisible(offline > 0);
+		if (offline > 0)
+		{
+			offlineLabel.setText(QuantityFormatter.formatNumber(offline) + " earned while client closed");
 		}
 
 		int levels = snapshot.getLevelsGained();
@@ -480,7 +508,7 @@ class DailyXpPanel extends PluginPanel
 	}
 
 	private void updateHistory(XpSnapshot snapshot, boolean showChart, int goal, boolean showMean,
-		String period, boolean showSummary)
+		String period, boolean showSummary, boolean countOfflineTowardGoal)
 	{
 		List<DayTotal> days = snapshot.getHistory();
 		historySection.setVisible(!days.isEmpty());
@@ -489,19 +517,20 @@ class DailyXpPanel extends PluginPanel
 			return;
 		}
 
-		int shown = Math.min(HistoryChart.MAX_BARS, days.size());
-
 		chartTitle.setVisible(showChart);
 		chart.setVisible(showChart);
 		legend.setVisible(showChart && (showMean || goal > 0));
 		if (showChart)
 		{
-			chartTitle.setText(shown == 1 ? "Past day" : "Past " + shown + " days");
 			meanKey.setVisible(showMean);
 			goalKey.setVisible(goal > 0);
 			chart.setShowMean(showMean);
+			chart.setCountOfflineTowardGoal(countOfflineTowardGoal);
 			chart.setGoal(goal);
-			chart.setDays(days);
+			chart.setDays(days, today(snapshot.getMode()));
+
+			int barCount = chart.getBarCount();
+			chartTitle.setText(barCount == 1 ? "Past day" : "Past " + barCount + " days");
 		}
 
 		updateSummary(days, period, snapshot.getMode(), showSummary);
@@ -513,7 +542,7 @@ class DailyXpPanel extends PluginPanel
 		historyList.removeAll();
 		for (DayTotal day : days)
 		{
-			historyList.add(buildHistoryRow(day));
+			historyList.add(buildHistoryRow(day, snapshot.getMode()));
 		}
 		historyList.revalidate();
 		historyList.repaint();
@@ -533,9 +562,7 @@ class DailyXpPanel extends PluginPanel
 
 		// The UTC archive is keyed by UTC dates, so the period boundary has to be measured in
 		// the same zone or it lands a day out for part of every evening.
-		LocalDate today = mode == TrackingMode.UTC_DAY
-			? LocalDate.now(ZoneOffset.UTC)
-			: LocalDate.now();
+		LocalDate today = today(mode);
 		LocalDate oldest = parseOrNull(days.get(days.size() - 1).getDate());
 		int spanDays = oldest == null ? 0 : (int) ChronoUnit.DAYS.between(oldest, today);
 
@@ -586,7 +613,10 @@ class DailyXpPanel extends PluginPanel
 		{
 			options.add(new PeriodOption("Last 7 days", 7));
 		}
-
+		if (spanDays >= 14)
+		{
+			options.add(new PeriodOption("Last 14 days", 14));
+		}
 		for (int month = 1; month <= 12 && month * 30 <= spanDays; month++)
 		{
 			options.add(new PeriodOption(month == 1 ? "Last month" : "Last " + month + " months", month * 30));
@@ -643,6 +673,12 @@ class DailyXpPanel extends PluginPanel
 		{
 			return null;
 		}
+	}
+
+	/** The current date in whichever zone the active window is keyed by. */
+	private static LocalDate today(TrackingMode mode)
+	{
+		return mode == TrackingMode.UTC_DAY ? LocalDate.now(ZoneOffset.UTC) : LocalDate.now();
 	}
 
 	private void syncSelection(Set<String> selection)

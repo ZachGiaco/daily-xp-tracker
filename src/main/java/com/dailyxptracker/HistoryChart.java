@@ -15,6 +15,8 @@ import javax.swing.JComponent;
 import java.awt.Color;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.util.QuantityFormatter;
+import java.util.HashMap;
+import java.util.Map;
 
 class HistoryChart extends JComponent
 {
@@ -24,6 +26,7 @@ class HistoryChart extends JComponent
 	private static final DateTimeFormatter TOOLTIP_DAY = DateTimeFormatter.ofPattern("EEE d MMM");
 	
 	private long goal;
+	private boolean countOfflineTowardGoal;
 	private boolean showMean = true;
 	private List<DayTotal> days = Collections.emptyList();
 
@@ -39,20 +42,89 @@ class HistoryChart extends JComponent
 		repaint();
 	}
 
+	void setCountOfflineTowardGoal(boolean countOfflineTowardGoal)
+	{
+		this.countOfflineTowardGoal = countOfflineTowardGoal;
+		repaint();
+	}
+
 	void setShowMean(boolean showMean)
 	{
 		this.showMean = showMean;
 		repaint();
 	}
 
-	/** Takes the newest-first list used everywhere else and flips it for drawing. */
-	void setDays(List<DayTotal> newestFirst)
+	/**
+	 * Builds the window the chart draws: one entry per calendar day, with missing days filled
+	 * in as zero. The window ends yesterday (the archive never holds today) and starts either
+	 * MAX_BARS days back or when tracking began, whichever is later — clamping to the oldest
+	 * entry stops a fresh install showing empty bars for days it was never running.
+	 */
+	void setDays(List<DayTotal> newestFirst, LocalDate today)
 	{
-		List<DayTotal> trimmed = new ArrayList<>(
-			newestFirst.subList(0, Math.min(MAX_BARS, newestFirst.size())));
-		Collections.reverse(trimmed);
-		this.days = trimmed;
+		List<DayTotal> window = new ArrayList<>();
+		this.days = window;
+
+		if (newestFirst.isEmpty() || today == null)
+		{
+			repaint();
+			return;
+		}
+
+		LocalDate oldest = parseOrNull(newestFirst.get(newestFirst.size() - 1).getDate());
+		if (oldest == null)
+		{
+			repaint();
+			return;
+		}
+
+		Map<String, DayTotal> byDate = new HashMap<>();
+		for (DayTotal day : newestFirst)
+		{
+			byDate.put(day.getDate(), day);
+		}
+
+		LocalDate end = today.minusDays(1);
+		LocalDate start = today.minusDays(MAX_BARS);
+		if (start.isBefore(oldest))
+		{
+			start = oldest;
+		}
+
+		for (LocalDate date = start; !date.isAfter(end); date = date.plusDays(1))
+		{
+			String key = date.toString();
+			DayTotal existing = byDate.get(key);
+			window.add(existing != null ? existing : new DayTotal(key, 0, 0, Collections.emptyMap()));
+		}
+
 		repaint();
+	}
+
+	/** The part of a day's total that counts toward the goal. */
+	private long countedTotal(DayTotal day)
+	{
+		return countOfflineTowardGoal
+			? day.getTotal()
+			: Math.max(0, day.getTotal() - day.getOffline());
+	}
+
+	/** How many bars are actually drawn, so the panel can label the chart accurately. */
+	int getBarCount()
+	{
+		return days.size();
+	}
+
+	private static LocalDate parseOrNull(String isoDate)
+	{
+		try
+		{
+			return LocalDate.parse(isoDate);
+		}
+		catch (DateTimeParseException ex)
+		{
+			return null;
+		}
 	}
 
 	@Override
@@ -107,13 +179,31 @@ class HistoryChart extends JComponent
 
 		for (int i = 0; i < days.size(); i++)
 		{
-			long total = days.get(i).getTotal();
-			int barHeight = (int) Math.round((double) total / scale * (h - 2));
+			DayTotal day = days.get(i);
+			long total = day.getTotal();
+			long counted = countedTotal(day);
+
+			int barHeight = Math.max(2, (int) Math.round((double) total / scale * (h - 2)));
 			int x = i * slot;
 			int y = h - barHeight;
 
-			g2.setColor(barColour(total, max));
-			g2.fillRect(x, y, barWidth, Math.max(1, barHeight));
+			Color color = barColor(total, counted, max);
+			g2.setColor(color);
+			g2.fillRect(x, y, barWidth, barHeight);
+
+			// The excluded part is dimmed on top, so the solid portion is what should be read
+			// against the goal line. Without this a bar could sit above the line and still be
+			// colored as a miss.
+			if (counted < total)
+			{
+				int countedHeight = (int) Math.round((double) counted / scale * (h - 2));
+				int offlineHeight = barHeight - countedHeight;
+				if (offlineHeight > 0)
+				{
+					g2.setColor(dim(color));
+					g2.fillRect(x, y, barWidth, offlineHeight);
+				}
+			}
 		}
 
 		if (showMean)
@@ -142,13 +232,25 @@ class HistoryChart extends JComponent
 	 * Green once a day met the goal, orange otherwise. With no goal set there is nothing to
 	 * pass or fail, so it falls back to highlighting the best day in view.
 	 */
-	private Color barColour(long total, long max)
+	private Color barColor(long total, long counted, long max)
 	{
+		if (total <= 0)
+		{
+			// A day with nothing recorded is neither a pass nor a fail — grey it out so it
+			// reads as "did not play" rather than "played badly".
+			return ColorScheme.MEDIUM_GRAY_COLOR;
+		}
 		if (goal > 0)
 		{
-			return total >= goal ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.BRAND_ORANGE;
+			return counted >= goal ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.BRAND_ORANGE;
 		}
 		return total >= max ? ColorScheme.BRAND_ORANGE : ColorScheme.PROGRESS_COMPLETE_COLOR;
+	}
+
+	/** Halved brightness, so an excluded segment reads as the same bar rather than a new color. */
+	private static Color dim(Color color)
+	{
+		return new Color(color.getRed() / 2, color.getGreen() / 2, color.getBlue() / 2);
 	}
 
 	@Override
@@ -167,16 +269,26 @@ class HistoryChart extends JComponent
 		}
 
 		DayTotal day = days.get(index);
+		if (day.getTotal() <= 0)
+		{
+			return formatDay(day.getDate()) + ": no XP recorded";
+		}
 		String text = formatDay(day.getDate()) + ": " + QuantityFormatter.formatNumber(day.getTotal()) + " XP";
+		long counted = countedTotal(day);
+		if (counted < day.getTotal())
+		{
+			text += " (" + QuantityFormatter.formatNumber(day.getTotal() - counted) + " while client closed)";
+		}
+
 		if (goal <= 0)
 		{
 			return text;
 		}
 
-		long difference = day.getTotal() - goal;
+		long difference = counted - goal;
 		return difference >= 0
-			? text + " (" + QuantityFormatter.formatNumber(difference) + " over goal)"
-			: text + " (" + QuantityFormatter.formatNumber(-difference) + " short)";
+			? text + ", " + QuantityFormatter.formatNumber(difference) + " over goal"
+			: text + ", " + QuantityFormatter.formatNumber(-difference) + " short";
 	}
 
 	private static String formatDay(String isoDate)

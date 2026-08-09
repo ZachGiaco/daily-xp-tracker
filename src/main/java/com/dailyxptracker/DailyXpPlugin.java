@@ -301,16 +301,24 @@ public class DailyXpPlugin extends Plugin
 
 		Map<String, Integer> currentXp = readCurrentXp();
 
-		if (config.countOfflineGains())
+		// Roll over first: the new day's baseline is derived from lastKnownXp, so XP earned
+		// while away lands on the day being entered. Recording the offline tally afterwards
+		// files it against that same day rather than the one just closed.
+		tracker.checkDayRollover(currentXp, zone(), now, config.historyDays());
+
+		Map<String, Integer> offline = tracker.detectOfflineGains(currentXp);
+		if (!offline.isEmpty())
 		{
-			Map<String, Integer> offline = tracker.detectOfflineGains(currentXp);
-			// The rolling window needs a timestamp we do not have, so it is attributed to now.
-			// The day windows need nothing: they are derived from a baseline against live XP,
-			// so offline gains are already included as long as the day has not rolled over.
-			offline.forEach((skill, delta) -> tracker.record(skill, delta, now));
+			// Always tallied, so the panel can show it and the goal can exclude it. The config
+			// toggle only decides whether it also enters the rolling window, which needs a
+			// timestamp we do not have and so uses the moment of detection.
+			tracker.recordOffline(offline);
+			if (config.countOfflineGains())
+			{
+				offline.forEach((skill, delta) -> tracker.record(skill, delta, now));
+			}
 		}
 
-		tracker.checkDayRollover(currentXp, zone(), now, config.historyDays());
 		tracker.updateLastKnown(currentXp, now);
 
 		lastXp.clear();
@@ -360,6 +368,8 @@ public class DailyXpPlugin extends Plugin
 		boolean showMean = config.showMeanLine();
 		String period = config.summaryPeriod();
 		boolean showSummary = config.showPeriodSummary();
+		long goalProgress = goalProgress(snapshot);
+		boolean countOfflineTowardGoal = config.countOfflineTowardGoal();
 
 		DailyXpPanel target = panel;
 		if (target != null)
@@ -369,10 +379,18 @@ public class DailyXpPlugin extends Plugin
 				if (target.isShowing())
 				{
 					target.update(snapshot, hideUntrained, showOverall, goal, showChart, showMean,
-						period, showSummary);
+						period, showSummary, goalProgress, countOfflineTowardGoal);
 				}
 			});
 		}
+	}
+
+	/** Goal progress, with offline XP excluded unless the player opted in. */
+	private long goalProgress(XpSnapshot snapshot)
+	{
+		return config.countOfflineTowardGoal()
+			? snapshot.getTotal()
+			: Math.max(0, snapshot.getTotal() - snapshot.getOfflineTotal());
 	}
 
 	/**
@@ -387,7 +405,8 @@ public class DailyXpPlugin extends Plugin
 			return;
 		}
 
-		if (snapshot.getTotal() < goal)
+		long progress = goalProgress(snapshot);
+		if (progress < goal)
 		{
 			return;
 		}
@@ -400,7 +419,7 @@ public class DailyXpPlugin extends Plugin
 
 		tracker.markGoalNotified(dayKey);
 		notifier.notify("Daily XP goal reached: "
-			+ QuantityFormatter.formatNumber(snapshot.getTotal()) + " XP");
+			+ QuantityFormatter.formatNumber(progress) + " XP");
 	}
 
 	private Map<String, Integer> readCurrentXp()

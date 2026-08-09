@@ -33,6 +33,14 @@ class XpState
 	/** skill -> the last XP value we observed, used to detect gains made while we were not running */
 	Map<String, Integer> lastKnownXp = new HashMap<>();
 
+	/** Offline XP attributed to the day currently in progress, per window. */
+	Map<String, Integer> offlineLocal = new HashMap<>();
+	Map<String, Integer> offlineUtc = new HashMap<>();
+
+	/** Offline XP for completed days, ISO date -> skill -> XP. */
+	TreeMap<String, Map<String, Integer>> offlineHistoryLocal = new TreeMap<>();
+	TreeMap<String, Map<String, Integer>> offlineHistoryUtc = new TreeMap<>();
+
 	/**
 	 * Completed days, ISO date -> skill -> XP gained that day. Written when a baseline is
 	 * about to be overwritten at rollover. Always covers every skill, never just the
@@ -78,6 +86,22 @@ class XpState
 		if (historyUtc == null)
 		{
 			historyUtc = new TreeMap<>();
+		}
+		if (offlineLocal == null)
+		{
+			offlineLocal = new HashMap<>();
+		}
+		if (offlineUtc == null)
+		{
+			offlineUtc = new HashMap<>();
+		}
+		if (offlineHistoryLocal == null)
+		{
+			offlineHistoryLocal = new TreeMap<>();
+		}
+		if (offlineHistoryUtc == null)
+		{
+			offlineHistoryUtc = new TreeMap<>();
 		}
 	}
 }

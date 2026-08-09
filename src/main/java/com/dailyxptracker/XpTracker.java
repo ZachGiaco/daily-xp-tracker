@@ -134,6 +134,52 @@ class XpTracker
 		prune(now);
 	}
 
+	/**
+	 * Notes XP that was earned while the plugin was not watching. Tracked separately from the
+	 * day total so the goal can exclude it and the panel can show where it came from.
+	 */
+	void recordOffline(Map<String, Integer> gains)
+	{
+		if (gains.isEmpty())
+		{
+			return;
+		}
+
+		gains.forEach((skill, xp) ->
+		{
+			state.offlineLocal.merge(skill, xp, Integer::sum);
+			state.offlineUtc.merge(skill, xp, Integer::sum);
+		});
+		dirty = true;
+	}
+
+	/**
+	 * Moves the offline tally onto a new day alongside the baseline. Kept out of rollTo so the
+	 * archive and the offline log stay independently readable.
+	 */
+	private void rollOffline(
+		TreeMap<String, Map<String, Integer>> offlineHistory,
+		Map<String, Integer> offlineCurrent,
+		String previousKey,
+		String newKey,
+		int historyDays)
+	{
+		boolean movedForward = previousKey == null || newKey.compareTo(previousKey) > 0;
+		if (movedForward && previousKey != null && historyDays > 0 && !offlineCurrent.isEmpty())
+		{
+			offlineHistory.put(previousKey, new HashMap<>(offlineCurrent));
+		}
+
+		offlineCurrent.clear();
+
+		// Re-entering an archived day (the clock moved back) resumes its offline tally too.
+		Map<String, Integer> resumed = offlineHistory.remove(newKey);
+		if (resumed != null)
+		{
+			offlineCurrent.putAll(resumed);
+		}
+	}
+
 	/** Drops buckets that have fallen out of the rolling window. */
 	void prune(long now)
 	{
@@ -160,6 +206,7 @@ class XpTracker
 		String localKey = LocalDate.ofInstant(instant, localZone).toString();
 		if (!localKey.equals(state.localDayKey))
 		{
+			rollOffline(state.offlineHistoryLocal, state.offlineLocal, state.localDayKey, localKey, historyDays);
 			state.localBaseline = rollTo(state.historyLocal, state.localDayKey, localKey,
 				state.localBaseline, currentXp, historyDays);
 			state.localDayKey = localKey;
@@ -169,6 +216,7 @@ class XpTracker
 		String utcKey = LocalDate.ofInstant(instant, ZoneOffset.UTC).toString();
 		if (!utcKey.equals(state.utcDayKey))
 		{
+			rollOffline(state.offlineHistoryUtc, state.offlineUtc, state.utcDayKey, utcKey, historyDays);
 			state.utcBaseline = rollTo(state.historyUtc, state.utcDayKey, utcKey,
 				state.utcBaseline, currentXp, historyDays);
 			state.utcDayKey = utcKey;
@@ -227,7 +275,7 @@ class XpTracker
 		Map<String, Integer> archived = history.remove(newKey);
 		if (archived == null)
 		{
-			return new HashMap<>(currentXp);
+			return carriedBaseline(currentXp);
 		}
 
 		return foldArchivedIntoBaseline(currentXp, archived);
@@ -288,12 +336,46 @@ class XpTracker
 	{
 		boolean changed = trim(state.historyLocal, historyDays);
 		changed |= trim(state.historyUtc, historyDays);
+		changed |= trimOffline(state.offlineHistoryLocal, state.historyLocal);
+		changed |= trimOffline(state.offlineHistoryUtc, state.historyUtc);
 		if (changed)
 		{
 			dirty = true;
 			save();
 		}
 		return changed;
+	}
+
+	/**
+	 * Drops offline entries for days the archive no longer holds.
+	 *
+	 * @return true if anything was removed
+	 */
+	private static boolean trimOffline(
+		TreeMap<String, Map<String, Integer>> offline,
+		TreeMap<String, Map<String, Integer>> history)
+	{
+		if (offline.isEmpty())
+		{
+			return false;
+		}
+
+		if (history.isEmpty())
+		{
+			offline.clear();
+			return true;
+		}
+
+		// A view onto the entries older than the archive's oldest day; clearing it removes
+		// them from the backing map.
+		Map<String, Map<String, Integer>> stale = offline.headMap(history.firstKey(), false);
+		if (stale.isEmpty())
+		{
+			return false;
+		}
+
+		stale.clear();
+		return true;
 	}
 
 	private static boolean trim(TreeMap<String, Map<String, Integer>> history, int keep)
@@ -333,6 +415,9 @@ class XpTracker
 		TreeMap<String, Map<String, Integer>> source =
 			mode == TrackingMode.UTC_DAY ? state.historyUtc : state.historyLocal;
 
+		TreeMap<String, Map<String, Integer>> offlineSource =
+			mode == TrackingMode.UTC_DAY ? state.offlineHistoryUtc : state.offlineHistoryLocal;
+
 		for (Map.Entry<String, Map<String, Integer>> entry : source.descendingMap().entrySet())
 		{
 			if (days.size() >= limit)
@@ -351,7 +436,8 @@ class XpTracker
 				}
 			}
 
-			days.add(new DayTotal(entry.getKey(), total, sortDescending(selected)));
+			long offline = totalOver(offlineSource.get(entry.getKey()), selection);
+			days.add(new DayTotal(entry.getKey(), total, Math.min(offline, total), sortDescending(selected)));
 		}
 
 		return days;
@@ -416,6 +502,8 @@ class XpTracker
 		state.localBaseline = new HashMap<>();
 		state.utcBaseline = new HashMap<>();
 		state.trackingStartedMillis = now;
+		state.offlineLocal.clear();
+		state.offlineUtc.clear();
 		// Baselines are cleared first so the rollover has nothing to archive.
 		checkDayRollover(currentXp, localZone, now, historyDays);
 		updateLastKnown(currentXp, now);
@@ -470,8 +558,18 @@ class XpTracker
 		boolean partial = state.trackingStartedMillis > windowStart;
 		long effectiveStart = Math.max(windowStart, state.trackingStartedMillis);
 
-		return new XpSnapshot(mode, selection, sortDescending(selected), overallTotal, effectiveStart,
-			windowEnd(mode, localZone, now), partial, history(mode, selection, historyLimit), startXp);
+		// The rolling window has no day boundary to attribute offline XP against, and it
+		// already carries it in the buckets at detection time, so it reports none.
+		long offlineTotal = 0;
+		if (mode != TrackingMode.ROLLING_24H)
+		{
+			offlineTotal = totalOver(
+				mode == TrackingMode.UTC_DAY ? state.offlineUtc : state.offlineLocal, selection);
+		}
+
+		return new XpSnapshot(mode, selection, sortDescending(selected), overallTotal, offlineTotal,
+			effectiveStart, windowEnd(mode, localZone, now), partial,
+			history(mode, selection, historyLimit), startXp);
 	}
 
 	private Map<String, Integer> rollingGains(long now)
@@ -562,5 +660,47 @@ class XpTracker
 			.sorted(Map.Entry.<String, Integer>comparingByValue(Comparator.reverseOrder()))
 			.forEach(e -> sorted.put(e.getKey(), e.getValue()));
 		return sorted;
+	}
+
+	/** Sums a skill map over the current selection, tolerating a null map. */
+	private static long totalOver(Map<String, Integer> gains, Set<String> selection)
+	{
+		if (gains == null)
+		{
+			return 0;
+		}
+
+		long sum = 0;
+		for (Map.Entry<String, Integer> entry : gains.entrySet())
+		{
+			if (selection.contains(entry.getKey()))
+			{
+				sum += entry.getValue();
+			}
+		}
+		return sum;
+	}
+
+	/**
+	 * The baseline a newly entered day starts from: where the previous day left off, not where
+	 * live XP happens to be at login. When the client was closed across midnight the two differ
+	 * by whatever was earned in the gap, and using live XP silently absorbs it into the baseline
+	 * instead of counting it toward a day.
+	 */
+	private Map<String, Integer> carriedBaseline(Map<String, Integer> currentXp)
+	{
+		if (state.lastKnownXp.isEmpty())
+		{
+			return new HashMap<>(currentXp);
+		}
+
+		Map<String, Integer> baseline = new HashMap<>();
+		for (Map.Entry<String, Integer> entry : currentXp.entrySet())
+		{
+			Integer known = state.lastKnownXp.get(entry.getKey());
+			// Never above current XP; a skill we have not seen before starts from where it is now.
+			baseline.put(entry.getKey(), known == null ? entry.getValue() : Math.min(known, entry.getValue()));
+		}
+		return baseline;
 	}
 }

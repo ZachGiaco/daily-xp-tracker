@@ -65,9 +65,10 @@ public interface DailyXpConfig extends Config
 	@ConfigItem(
 		keyName = "countOfflineGains",
 		name = "Count XP gained while closed",
-		description = "On login, compare your XP against what it was when the client last shut down and count the "
-			+ "difference (for example XP earned on mobile). The exact time it was earned is unknown, so it is "
-			+ "attributed to the moment it is detected.",
+		description = "On login, add XP earned while the client was closed (for example on mobile) to the "
+			+ "rolling 24 hour window. The exact time it was earned is unknown, so it is attributed to the "
+			+ "moment it is detected.<br>"
+			+ "The day windows count it regardless of this setting, attributed to the day you next log in.",
 		section = windowSection,
 		position = 2
 	)
@@ -126,12 +127,28 @@ public interface DailyXpConfig extends Config
 	{
 		return true;
 	}
+
+	@ConfigItem(
+		keyName = "countOfflineTowardGoal",
+		name = "Offline XP counts toward goal",
+		description = "Count XP earned while the client was closed toward your daily goal.<br>"
+			+ "Off by default, so XP earned before you logged in does not fill the bar before you "
+			+ "start training. Turn it on if you play mostly on mobile.",
+		section = goalSection,
+		position = 18
+	)
+	default boolean countOfflineTowardGoal()
+	{
+		return false;
+	}
 	
 	@ConfigItem(
 		keyName = "historyDays",
 		name = "Days of history to keep",
-		description = "How many completed days to archive. Set to 0 to keep no history, which deletes "
-			+ "anything already archived. To hide the list without deleting it, use the toggle below.<br>"
+		description = "How many days with recorded XP to archive. Days with no XP are not stored, "
+			+ "so keeping 30 can span more than 30 calendar days if you play intermittently.<br>"
+			+ "Set to 0 to keep no history, which deletes anything already archived. To hide the "
+			+ "list without deleting it, use the toggle below.<br>"
 			+ "History records every skill, so changing your skill selection re-totals past days "
 			+ "rather than blanking them.",
 		section = historySection,
@@ -157,7 +174,8 @@ public interface DailyXpConfig extends Config
 	@ConfigItem(
 		keyName = "showChart",
 		name = "Show history chart",
-		description = "Draw the past 14 days as a bar chart above the list.",
+		description = "Draw the past 14 days as a bar chart above the list.<br>"
+			+ "Days with no XP recorded appear as flat grey bars.",
 		section = historySection,
 		position = 28
 	)
@@ -169,8 +187,9 @@ public interface DailyXpConfig extends Config
 	@ConfigItem(
 		keyName = "showMeanLine",
 		name = "Show average line",
-		description = "Draw a dashed grey line across the chart at your average XP for the days shown.<br>"
-			+ "Bars above the line beat your recent average; bars below fall short of it.",
+		description = "Draw a dashed grey line across the chart at your average XP per day.<br>"
+			+ "Averaged across every day in the chart, including days with no XP, so it matches "
+			+ "the per-day figure in the period summary when Last 14 days is selected.",
 		section = historySection,
 		position = 29
 	)
@@ -195,7 +214,8 @@ public interface DailyXpConfig extends Config
 	@ConfigItem(
 		keyName = "showPeriodSummary",
 		name = "Show period summary",
-		description = "Show the box totalling your XP across a chosen period of past days.",
+		description = "Show the box totalling your XP across a chosen period of past days.<br>"
+			+ "The average is per calendar day, so days with no XP lower it.",
 		section = historySection,
 		position = 31
 	)
