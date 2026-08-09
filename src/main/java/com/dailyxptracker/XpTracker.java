@@ -59,6 +59,12 @@ class XpTracker
 		return dirty;
 	}
 
+	/** How long since the plugin last observed this account, or forever if it never has. */
+	long millisSinceLastSeen(long now)
+	{
+		return state.lastSeenMillis == 0 ? Long.MAX_VALUE : Math.max(0, now - state.lastSeenMillis);
+	}
+
 	/**
 	 * Reads the state for whichever RS profile is currently active. Must only be called once
 	 * the player is logged in, otherwise there is no profile to read from.
@@ -113,7 +119,7 @@ class XpTracker
 		{
 			// Most likely there is no active profile any more, e.g. we raced a logout. Keep the
 			// in-memory state dirty so the next successful save picks it up.
-			log.debug("could not persist daily xp state", ex);
+			log.warn("could not persist daily xp state", ex);
 		}
 	}
 

@@ -42,6 +42,14 @@ public class DailyXpPlugin extends Plugin
 	private static final long FLUSH_INTERVAL_MILLIS = 15_000L;
 	private static final long UI_INTERVAL_MILLIS = 1_000L;
 
+	/**
+	 * Measured from the last game tick the plugin saw to the moment it next loads. Under this,
+	 * the gap is a disconnect, a world hop, or a client restart, and any XP found in it was
+	 * earned at this client. Tagging it offline would wrongly exclude it from the goal. Over
+	 * it, the whole gap counts as time away. XP is counted toward the day either way.
+	 */
+	private static final long AWAY_THRESHOLD_MILLIS = 3 * 60 * 1000L; // 3 minutes
+
 	@Inject
 	private Client client;
 
@@ -309,10 +317,14 @@ public class DailyXpPlugin extends Plugin
 		Map<String, Integer> offline = tracker.detectOfflineGains(currentXp);
 		if (!offline.isEmpty())
 		{
-			// Always tallied, so the panel can show it and the goal can exclude it. The config
-			// toggle only decides whether it also enters the rolling window, which needs a
-			// timestamp we do not have and so uses the moment of detection.
-			tracker.recordOffline(offline);
+			// A short gap means the XP was earned at this client and only missed because we
+			// were not watching such as a dropped connection mid-kill. Tagging that as offline
+			// would wrongly exclude it from the goal, so only a long gap counts.
+			if (tracker.millisSinceLastSeen(now) >= AWAY_THRESHOLD_MILLIS)
+			{
+				tracker.recordOffline(offline);
+			}
+
 			if (config.countOfflineGains())
 			{
 				offline.forEach((skill, delta) -> tracker.record(skill, delta, now));
