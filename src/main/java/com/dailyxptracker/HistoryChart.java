@@ -174,26 +174,25 @@ class HistoryChart extends JComponent
 			return;
 		}
 
-		int slot = Math.max(2, w / days.size());
-		int barWidth = Math.max(1, slot - 2);
-
+		
+		int gap = days.size() > 1 ? 2 : 0;
 		for (int i = 0; i < days.size(); i++)
 		{
 			DayTotal day = days.get(i);
 			long total = day.getTotal();
 			long counted = countedTotal(day);
 
+			int x = (int) ((long) w * i / days.size());
+			int next = (int) ((long) w * (i + 1) / days.size());
+			int barWidth = Math.max(1, next - x - gap);
+
 			int barHeight = Math.max(2, (int) Math.round((double) total / scale * (h - 2)));
-			int x = i * slot;
 			int y = h - barHeight;
 
 			Color color = barColor(total, counted, max);
 			g2.setColor(color);
 			g2.fillRect(x, y, barWidth, barHeight);
 
-			// The excluded part is dimmed on top, so the solid portion is what should be read
-			// against the goal line. Without this a bar could sit above the line and still be
-			// colored as a miss.
 			if (counted < total)
 			{
 				int countedHeight = (int) Math.round((double) counted / scale * (h - 2));
@@ -261,8 +260,7 @@ class HistoryChart extends JComponent
 			return null;
 		}
 
-		int slot = Math.max(2, getWidth() / days.size());
-		int index = event.getX() / slot;
+		int index = (int) ((long) event.getX() * days.size() / getWidth());
 		if (index < 0 || index >= days.size())
 		{
 			return null;
