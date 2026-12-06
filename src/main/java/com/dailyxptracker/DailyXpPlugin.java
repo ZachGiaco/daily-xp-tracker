@@ -207,9 +207,15 @@ public class DailyXpPlugin extends Plugin
 
 		long now = System.currentTimeMillis();
 
+		Map<String, Integer> currentXp = readCurrentXp();
+		if (!hasXpLoaded(currentXp))
+		{
+			return;
+		}
+
 		if (profileLoadPending)
 		{
-			loadProfile(now);
+			loadProfile(now, currentXp);
 			profileLoadPending = false;
 		}
 
@@ -217,8 +223,6 @@ public class DailyXpPlugin extends Plugin
 		{
 			return;
 		}
-
-		Map<String, Integer> currentXp = readCurrentXp();
 
 		// Keep the last-observed XP level with live XP before testing for rollover, so a day
 		// closed out at midnight includes everything up to the boundary.
@@ -302,12 +306,10 @@ public class DailyXpPlugin extends Plugin
 	 * Loads the stored state for the account that just logged in, reconciles anything that
 	 * happened while we were not running, and seeds the per-skill XP map.
 	 */
-	private void loadProfile(long now)
+	private void loadProfile(long now, Map<String, Integer> currentXp)
 	{
 		tracker.load(now);
 		tracker.enforceRetention(config.historyDays());
-
-		Map<String, Integer> currentXp = readCurrentXp();
 
 		// Roll over first: the new day's baseline is derived from lastKnownXp, so XP earned
 		// while away lands on the day being entered. Recording the offline tally afterwards
@@ -357,8 +359,13 @@ public class DailyXpPlugin extends Plugin
 				return;
 			}
 
-			long now = System.currentTimeMillis();
 			Map<String, Integer> currentXp = readCurrentXp();
+			if (!hasXpLoaded(currentXp))
+			{
+				return;
+			}
+
+			long now = System.currentTimeMillis();
 			tracker.reset(currentXp, zone(), now, config.historyDays());
 			publish(currentXp, now);
 		});
@@ -460,5 +467,17 @@ public class DailyXpPlugin extends Plugin
 	private static boolean isOverall(Skill skill)
 	{
 		return "OVERALL".equals(skill.name());
+	}
+
+	private static boolean hasXpLoaded(Map<String, Integer> xp)
+	{
+		for (int value : xp.values())
+		{
+			if (value > 0)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 }

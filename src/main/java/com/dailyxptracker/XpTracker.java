@@ -95,6 +95,8 @@ class XpTracker
 
 		loaded = true;
 		dirty = false;
+		repairZeroedBaseline(state.localBaseline);
+		repairZeroedBaseline(state.utcBaseline);
 	}
 
 	void unload()
@@ -252,6 +254,35 @@ class XpTracker
 			dirty = true;
 		}
 		return reset;
+	}
+
+	/**
+	 * Undoes a baseline zeroed by a bad XP read, which reports the whole account as today's
+	 * gain. Only an all-zero baseline is treated as bad: a real snapshot always has XP in some
+	 * skill, whereas a single zero is just a skill that had not been trained yet.
+	 */
+	private void repairZeroedBaseline(Map<String, Integer> baseline)
+	{
+		if (baseline.isEmpty() || anyPositive(baseline) || !anyPositive(state.lastKnownXp))
+		{
+			return;
+		}
+
+		baseline.clear();
+		baseline.putAll(state.lastKnownXp);
+		dirty = true;
+	}
+
+	private static boolean anyPositive(Map<String, Integer> xp)
+	{
+		for (int value : xp.values())
+		{
+			if (value > 0)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -704,8 +735,7 @@ class XpTracker
 		for (Map.Entry<String, Integer> entry : currentXp.entrySet())
 		{
 			Integer known = state.lastKnownXp.get(entry.getKey());
-			// Never above current XP; a skill we have not seen before starts from where it is now.
-			baseline.put(entry.getKey(), known == null ? entry.getValue() : Math.min(known, entry.getValue()));
+			baseline.put(entry.getKey(), known == null ? entry.getValue() : known);
 		}
 		return baseline;
 	}
